@@ -52,6 +52,24 @@ data class MedicationPhotoAnalysis(
     val isPlaceholder: Boolean
 )
 
+data class PrescriptionMedicationItem(
+    val itemId: String,
+    val name: String,
+    val briefPurpose: String,
+    val doseAmount: String,
+    val intervalHours: Int,
+    val totalPrescribedDoses: Int,
+    val typicalPackageDoses: Int,
+    val notes: String
+)
+
+data class PrescriptionAnalysis(
+    val summaryHeadline: String,
+    val items: List<PrescriptionMedicationItem>,
+    val modelLabel: String,
+    val isPlaceholder: Boolean
+)
+
 data class LiveVoiceResponse(
     val replyText: String,
     val voiceName: String,
@@ -87,6 +105,11 @@ interface AiRepository {
         photoSelected: Boolean,
         optionalHint: String
     ): MedicationPhotoAnalysis
+
+    suspend fun analyzePrescriptionPhoto(
+        photoSelected: Boolean,
+        optionalPrescriptionText: String
+    ): PrescriptionAnalysis
 
     suspend fun processLiveVoiceTurn(
         spokenText: String,
@@ -263,6 +286,113 @@ class PlaceholderAiRepository : AiRepository {
                     isPlaceholder = true
                 )
             }
+        }
+    }
+
+    override suspend fun analyzePrescriptionPhoto(
+        photoSelected: Boolean,
+        optionalPrescriptionText: String
+    ): PrescriptionAnalysis {
+        delay(650L)
+        val rawText = optionalPrescriptionText.trim()
+        val parsedItems = parseCustomPrescriptionText(rawText)
+
+        if (parsedItems.isNotEmpty()) {
+            return PrescriptionAnalysis(
+                summaryHeadline = "[Respuesta de muestra — Requiere Firebase] Desglose preparado con ${parsedItems.size} medicamento(s) de tu texto de receta:",
+                items = parsedItems,
+                modelLabel = "gemini-4-neon (Muestra)",
+                isPlaceholder = true
+            )
+        }
+
+        val sampleItems = listOf(
+            PrescriptionMedicationItem(
+                itemId = "rx_amox",
+                name = "Amoxicilina 500 mg",
+                briefPurpose = "Antibiótico: combate la infección bacteriana; conviene completar todas las dosis.",
+                doseAmount = "1 cápsula (500 mg)",
+                intervalHours = 8,
+                totalPrescribedDoses = 21,
+                typicalPackageDoses = 24,
+                notes = "Tomar con agua durante 7 días. Ejemplo de receta sin Firebase."
+            ),
+            PrescriptionMedicationItem(
+                itemId = "rx_para",
+                name = "Paracetamol 500 mg",
+                briefPurpose = "Analgésico y antipirético: alivia el dolor y controla la fiebre.",
+                doseAmount = "1 tableta (500 mg)",
+                intervalHours = 6,
+                totalPrescribedDoses = 12,
+                typicalPackageDoses = 10,
+                notes = "Durante 3 días si hay molestia o fiebre. Ejemplo de receta sin Firebase."
+            ),
+            PrescriptionMedicationItem(
+                itemId = "rx_omep",
+                name = "Omeprazol 20 mg",
+                briefPurpose = "Protector gástrico: reduce la acidez estomacal mientras tomas el tratamiento.",
+                doseAmount = "1 cápsula (20 mg)",
+                intervalHours = 24,
+                totalPrescribedDoses = 7,
+                typicalPackageDoses = 14,
+                notes = "30 minutos antes del desayuno. Ejemplo de receta sin Firebase."
+            )
+        )
+
+        val originLabel = if (photoSelected) "tu fotografía de receta" else "esta receta de muestra"
+        return PrescriptionAnalysis(
+            summaryHeadline = "[Respuesta de muestra — Requiere Firebase] Esto es un ejemplo de cómo MediGuía desglosa $originLabel en medicamentos, horarios y balance de caja:",
+            items = sampleItems,
+            modelLabel = "gemini-4-neon (Muestra)",
+            isPlaceholder = true
+        )
+    }
+
+    private fun parseCustomPrescriptionText(text: String): List<PrescriptionMedicationItem> {
+        if (text.isBlank()) return emptyList()
+        val segments = text.split("\n", ",", ";")
+            .map { it.trim() }
+            .filter { it.length >= 3 }
+            .take(6)
+        if (segments.isEmpty()) return emptyList()
+
+        val intervalRegex = Regex("""cada\s+(\d{1,2})\s*(h|hr|hrs|hora|horas)""", RegexOption.IGNORE_CASE)
+        val daysRegex = Regex("""(\d{1,2})\s*(d[ií]a|d[ií]as)""", RegexOption.IGNORE_CASE)
+        val dosesRegex = Regex("""(\d{1,3})\s*(dosis|tabletas?|c[aá]psulas?)""", RegexOption.IGNORE_CASE)
+
+        return segments.mapIndexed { index, raw ->
+            val interval = intervalRegex.find(raw)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 48) ?: 8
+            val days = daysRegex.find(raw)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 60)
+            val explicitDoses = dosesRegex.find(raw)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 200)
+            val totalDoses = when {
+                days != null -> ((24 / interval).coerceAtLeast(1) * days).coerceAtLeast(1)
+                explicitDoses != null -> explicitDoses
+                else -> ((24 / interval).coerceAtLeast(1) * 5).coerceAtLeast(5)
+            }
+            val cleanName = raw
+                .replace(intervalRegex, "")
+                .replace(Regex("""(por|durante|x)\s*\d{1,2}\s*d[ií]as?""", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .replaceFirstChar { it.uppercase() }
+                .ifBlank { "Medicamento ${index + 1}" }
+
+            val typicalBox = when {
+                totalDoses <= 10 -> 10
+                totalDoses <= 14 -> 14
+                totalDoses <= 20 -> 20
+                else -> totalDoses + 3
+            }
+
+            PrescriptionMedicationItem(
+                itemId = "rx_custom_$index",
+                name = cleanName,
+                briefPurpose = "Muestra sin Firebase: conecta Firebase AI Logic para explicar la acción clínica exacta desde la receta.",
+                doseAmount = "1 dosis",
+                intervalHours = interval,
+                totalPrescribedDoses = totalDoses,
+                typicalPackageDoses = typicalBox,
+                notes = "Extraído del texto de receta ($raw)"
+            )
         }
     }
 

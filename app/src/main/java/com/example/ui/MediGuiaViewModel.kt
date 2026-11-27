@@ -9,10 +9,12 @@ import com.example.data.ai.ChatTurn
 import com.example.data.ai.GeminiModelMode
 import com.example.data.ai.MedicationPhotoAnalysis
 import com.example.data.ai.PlaceholderAiRepository
+import com.example.data.ai.PrescriptionAnalysis
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.MediGuiaDatabase
 import com.example.data.local.MedicationEntity
 import com.example.data.local.MedicationRepository
+import com.example.system.ReminderScheduler
 import com.example.system.SpeechCoordinator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,6 +23,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Calendar
+
+enum class ScannerMode {
+    MEDICATION_BOX,
+    PRESCRIPTION
+}
 
 data class MedicationDraft(
     val id: Long = 0L,
@@ -31,14 +39,22 @@ data class MedicationDraft(
     val firstDoseMinute: Int = 0,
     val totalDoses: Int = 21,
     val remainingDoses: Int = 21,
+    val packageDoses: Int = 21,
+    val remindersEnabled: Boolean = true,
     val notes: String = ""
 )
 
 data class ScannerUiState(
+    val mode: ScannerMode = ScannerMode.PRESCRIPTION,
     val selectedPhotoUri: Uri? = null,
     val hintText: String = "",
     val isAnalyzing: Boolean = false,
     val analysis: MedicationPhotoAnalysis? = null,
+    val prescriptionAnalysis: PrescriptionAnalysis? = null,
+    val selectedPrescriptionItemIds: Set<String> = emptySet(),
+    val prescriptionStartHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+    val prescriptionStartMinute: Int = 0,
+    val customPackageDosesById: Map<String, Int> = emptyMap(),
     val errorMessage: String? = null
 )
 
@@ -64,6 +80,7 @@ data class VoiceLiveUiState(
 
 class MediGuiaViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val appContext = application.applicationContext
     private val repository: MedicationRepository = MedicationRepository(
         MediGuiaDatabase.getInstance(application).mediGuiaDao()
     )
@@ -116,6 +133,8 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
             firstDoseMinute = medication.firstDoseMinute,
             totalDoses = medication.totalDoses,
             remainingDoses = medication.remainingDoses,
+            packageDoses = medication.effectivePackageDoses,
+            remindersEnabled = medication.remindersEnabled,
             notes = medication.notes
         )
     }
@@ -133,6 +152,7 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
         } else {
             draft.remainingDoses.coerceIn(0, safeTotal)
         }
+        val safePackage = draft.packageDoses.coerceIn(0, 1000)
         val entity = MedicationEntity(
             id = draft.id,
             name = draft.name.trim(),
@@ -142,6 +162,8 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
             firstDoseMinute = draft.firstDoseMinute.coerceIn(0, 59),
             totalDoses = safeTotal,
             remainingDoses = safeRemaining,
+            packageDoses = safePackage,
+            remindersEnabled = draft.remindersEnabled,
             startEpochMillis = existing?.startEpochMillis ?: System.currentTimeMillis(),
             notes = draft.notes.trim(),
             lastTakenEpochMillis = existing?.lastTakenEpochMillis,
@@ -150,7 +172,8 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
             createdAt = existing?.createdAt ?: System.currentTimeMillis()
         )
         viewModelScope.launch {
-            repository.saveMedication(entity)
+            val savedId = repository.saveMedication(entity)
+            ReminderScheduler.scheduleNextReminder(appContext, entity.copy(id = savedId))
             _editorDraft.value = null
         }
     }
@@ -158,13 +181,26 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
     fun takeDose(medication: MedicationEntity, onResult: (remainingAfter: Int) -> Unit = {}) {
         viewModelScope.launch {
             val updated = repository.recordDoseTaken(medication)
+            ReminderScheduler.scheduleNextReminder(appContext, updated)
             onResult(updated.remainingDoses)
         }
     }
 
     fun refillMedication(medication: MedicationEntity, addedDoses: Int = medication.totalDoses) {
         viewModelScope.launch {
-            repository.refillDoses(medication, addedDoses)
+            val updated = repository.refillDoses(medication, addedDoses)
+            ReminderScheduler.scheduleNextReminder(appContext, updated)
+        }
+    }
+
+    fun toggleMedicationReminder(medication: MedicationEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = repository.setRemindersEnabled(medication, enabled)
+            if (enabled) {
+                ReminderScheduler.scheduleNextReminder(appContext, updated)
+            } else {
+                ReminderScheduler.cancelReminder(appContext, updated.id)
+            }
         }
     }
 
@@ -182,15 +218,28 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteMedication(id: Long) {
         viewModelScope.launch {
+            ReminderScheduler.cancelReminder(appContext, id)
             repository.deleteMedication(id)
         }
     }
 
-    // --- Medication Photo Scanner ---
+    // --- Medication & Prescription Photo Scanner ---
+
+    fun setScannerMode(mode: ScannerMode) {
+        _scannerState.update {
+            it.copy(mode = mode, errorMessage = null)
+        }
+    }
 
     fun onPhotoSelected(uri: Uri) {
         _scannerState.update {
-            it.copy(selectedPhotoUri = uri, analysis = null, errorMessage = null)
+            it.copy(
+                selectedPhotoUri = uri,
+                analysis = null,
+                prescriptionAnalysis = null,
+                selectedPrescriptionItemIds = emptySet(),
+                errorMessage = null
+            )
         }
     }
 
@@ -198,28 +247,112 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
         _scannerState.update { it.copy(hintText = hint) }
     }
 
-    fun analyzeSelectedPhoto() {
-        val current = _scannerState.value
-        if (current.selectedPhotoUri == null && current.hintText.isBlank()) {
-            _scannerState.update {
-                it.copy(errorMessage = "Selecciona o toma una foto, o escribe el nombre del medicamento.")
-            }
-            return
-        }
-        viewModelScope.launch {
-            _scannerState.update { it.copy(isAnalyzing = true, errorMessage = null) }
-            val result = aiRepository.analyzeMedicationPhoto(
-                photoSelected = current.selectedPhotoUri != null,
-                optionalHint = current.hintText
+    fun updatePrescriptionStartTime(hour: Int, minute: Int) {
+        _scannerState.update {
+            it.copy(
+                prescriptionStartHour = hour.coerceIn(0, 23),
+                prescriptionStartMinute = minute.coerceIn(0, 59)
             )
-            _scannerState.update {
-                it.copy(isAnalyzing = false, analysis = result)
+        }
+    }
+
+    fun togglePrescriptionItem(itemId: String) {
+        _scannerState.update { state ->
+            val next = if (itemId in state.selectedPrescriptionItemIds) {
+                state.selectedPrescriptionItemIds - itemId
+            } else {
+                state.selectedPrescriptionItemIds + itemId
+            }
+            state.copy(selectedPrescriptionItemIds = next)
+        }
+    }
+
+    fun updatePrescriptionPackageDoses(itemId: String, doses: Int) {
+        _scannerState.update { state ->
+            state.copy(
+                customPackageDosesById = state.customPackageDosesById + (itemId to doses.coerceIn(0, 500))
+            )
+        }
+    }
+
+    fun analyzeCurrentScan() {
+        val current = _scannerState.value
+        if (current.mode == ScannerMode.PRESCRIPTION) {
+            viewModelScope.launch {
+                _scannerState.update { it.copy(isAnalyzing = true, errorMessage = null) }
+                val rx = aiRepository.analyzePrescriptionPhoto(
+                    photoSelected = current.selectedPhotoUri != null,
+                    optionalPrescriptionText = current.hintText
+                )
+                _scannerState.update {
+                    it.copy(
+                        isAnalyzing = false,
+                        prescriptionAnalysis = rx,
+                        selectedPrescriptionItemIds = rx.items.map { item -> item.itemId }.toSet(),
+                        customPackageDosesById = rx.items.associate { item -> item.itemId to item.typicalPackageDoses }
+                    )
+                }
+            }
+        } else {
+            if (current.selectedPhotoUri == null && current.hintText.isBlank()) {
+                _scannerState.update {
+                    it.copy(errorMessage = "Selecciona o toma una foto, o escribe el nombre del medicamento.")
+                }
+                return
+            }
+            viewModelScope.launch {
+                _scannerState.update { it.copy(isAnalyzing = true, errorMessage = null) }
+                val result = aiRepository.analyzeMedicationPhoto(
+                    photoSelected = current.selectedPhotoUri != null,
+                    optionalHint = current.hintText
+                )
+                _scannerState.update {
+                    it.copy(isAnalyzing = false, analysis = result)
+                }
             }
         }
     }
 
-    fun clearScanner() {
-        _scannerState.value = ScannerUiState()
+    fun acceptPrescriptionPlan(onAccepted: (List<MedicationEntity>) -> Unit) {
+        val state = _scannerState.value
+        val rx = state.prescriptionAnalysis ?: return
+        val chosen = rx.items.filter { it.itemId in state.selectedPrescriptionItemIds }
+        if (chosen.isEmpty()) return
+
+        val nowMillis = System.currentTimeMillis()
+        val entities = chosen.mapIndexed { idx, item ->
+            val boxDoses = state.customPackageDosesById[item.itemId] ?: item.typicalPackageDoses
+            MedicationEntity(
+                name = item.name,
+                doseAmount = item.doseAmount,
+                intervalHours = item.intervalHours,
+                firstDoseHour = state.prescriptionStartHour,
+                firstDoseMinute = state.prescriptionStartMinute,
+                totalDoses = item.totalPrescribedDoses,
+                remainingDoses = item.totalPrescribedDoses,
+                packageDoses = boxDoses,
+                remindersEnabled = true,
+                startEpochMillis = nowMillis,
+                notes = item.notes,
+                createdAt = nowMillis + idx
+            )
+        }
+
+        viewModelScope.launch {
+            val savedEntities = repository.saveAllMedications(entities)
+            savedEntities.forEach { saved ->
+                ReminderScheduler.scheduleNextReminder(appContext, saved)
+            }
+            _scannerState.update {
+                it.copy(
+                    prescriptionAnalysis = null,
+                    selectedPrescriptionItemIds = emptySet(),
+                    selectedPhotoUri = null,
+                    hintText = ""
+                )
+            }
+            onAccepted(savedEntities)
+        }
     }
 
     // --- Gemini Multi-turn Chat + Google Search Grounding ---
@@ -304,10 +437,6 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
         speechCoordinator.stopListening()
     }
 
-    fun clearVoiceError() {
-        speechCoordinator.clearVoiceError()
-    }
-
     fun submitVoiceTurn(spokenText: String) {
         val clean = spokenText.trim()
         if (clean.isEmpty()) return
@@ -350,7 +479,7 @@ class MediGuiaViewModel(application: Application) : AndroidViewModel(application
         val active = medications.value.filter { it.remainingDoses > 0 }
         if (active.isEmpty()) return ""
         return active.joinToString("; ") { med ->
-            "${med.name} (${med.doseAmount}, cada ${med.intervalHours}h, quedan ${med.remainingDoses} dosis)"
+            "${med.name} (${med.doseAmount}, cada ${med.intervalHours}h, faltan ${med.remainingDoses} dosis)"
         }
     }
 

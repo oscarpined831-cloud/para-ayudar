@@ -114,6 +114,13 @@ fun MedicationEditorSheet(
     var firstMinute by remember(initialDraft) { mutableIntStateOf(initialDraft.firstDoseMinute) }
     var totalDosesText by remember(initialDraft) { mutableStateOf(initialDraft.totalDoses.toString()) }
     var remainingDosesText by remember(initialDraft) { mutableStateOf(initialDraft.remainingDoses.toString()) }
+    var packageDosesText by remember(initialDraft) {
+        mutableStateOf(
+            if (initialDraft.packageDoses > 0) initialDraft.packageDoses.toString()
+            else initialDraft.totalDoses.toString()
+        )
+    }
+    var remindersEnabled by remember(initialDraft) { mutableStateOf(initialDraft.remindersEnabled) }
     var notes by remember(initialDraft) { mutableStateOf(initialDraft.notes) }
     var showTimePicker by remember { mutableStateOf(false) }
 
@@ -123,6 +130,7 @@ fun MedicationEditorSheet(
     } else {
         remainingDosesText.toIntOrNull()?.coerceIn(0, parsedTotal) ?: parsedTotal
     }
+    val parsedPackage = packageDosesText.toIntOrNull()?.coerceIn(0, 1000) ?: parsedTotal
 
     val previewTimes = remember(firstHour, firstMinute, intervalHours) {
         MedicationScheduler.calculateDailyTimes(firstHour, firstMinute, intervalHours)
@@ -135,6 +143,9 @@ fun MedicationEditorSheet(
             lastTakenEpochMillis = null
         )
         MedicationScheduler.formatEndDate(endMillis)
+    }
+    val previewBalance = remember(parsedTotal, parsedPackage) {
+        MedicationScheduler.formatStockBalance(parsedTotal, parsedPackage)
     }
 
     ModalBottomSheet(
@@ -207,31 +218,31 @@ fun MedicationEditorSheet(
                 }
             }
 
+            OutlinedButton(
+                onClick = { showTimePicker = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("button_pick_first_time"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Schedule,
+                    contentDescription = stringResource(R.string.field_first_time),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Primera toma: ${DoseTime(firstHour, firstMinute).format24h()}",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = { showTimePicker = true },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(56.dp)
-                        .testTag("button_pick_first_time"),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Schedule,
-                        contentDescription = stringResource(R.string.field_first_time),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Inicio: ${DoseTime(firstHour, firstMinute).format24h()}",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-
                 OutlinedTextField(
                     value = totalDosesText,
                     onValueChange = { value ->
@@ -245,6 +256,22 @@ fun MedicationEditorSheet(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("input_total_doses"),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                OutlinedTextField(
+                    value = packageDosesText,
+                    onValueChange = { value ->
+                        if (value.all { it.isDigit() } && value.length <= 3) {
+                            packageDosesText = value
+                        }
+                    },
+                    label = { Text(stringResource(R.string.field_package_doses)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("input_package_doses"),
                     shape = RoundedCornerShape(14.dp)
                 )
             }
@@ -279,7 +306,7 @@ fun MedicationEditorSheet(
                 shape = RoundedCornerShape(14.dp)
             )
 
-            // Live Schedule Preview Box
+            // Live Schedule & Stock Balance Preview Box
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -323,11 +350,20 @@ fun MedicationEditorSheet(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "$parsedRemaining dosis",
+                            text = "Faltan $parsedRemaining dosis",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    Text(
+                        text = previewBalance,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (parsedPackage < parsedTotal) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
                 }
             }
 
@@ -359,6 +395,8 @@ fun MedicationEditorSheet(
                                 firstDoseMinute = firstMinute,
                                 totalDoses = parsedTotal,
                                 remainingDoses = parsedRemaining,
+                                packageDoses = parsedPackage,
+                                remindersEnabled = remindersEnabled,
                                 notes = notes
                             )
                         )

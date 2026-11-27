@@ -91,4 +91,24 @@
     <string name="toast_calendar_unavailable">No se encontró una app de calendario compatible.</string>
     <string name="toast_dose_logged">Dosis registrada. ¡Bien hecho!</string>
     <string name="toast_treatment_complete">Has completado todas las dosis de este medicamento.</string>
+
+    <!-- Prescription Scanner & Stock Balance -->
+    <string name="scanner_mode_med">Medicamento</string>
+    <string name="scanner_mode_prescription">Receta médica</string>
+    <string name="scanner_prescription_subtitle">Fotografía tu receta para desglosar cada medicamento, revisar horarios, dosis y aceptar el plan de un toque.</string>
+    <string name="scanner_prescription_analyze">Leer receta médica</string>
+    <string name="scanner_prescription_hint_label">Texto o medicamentos de la receta (opcional)</string>
+    <string name="scanner_prescription_hint_placeholder">Ej. Amoxicilina 500 mg cada 8 h x 7 días, Paracetamol…</string>
+    <string name="scanner_prescription_detected_title">Desglose de tu receta médica</string>
+    <string name="scanner_prescription_detected_sub">Revisa lo que necesitas y pulsa Aceptar para iniciar tus horarios, alarmas y recordatorios.</string>
+    <string name="scanner_accept_prescription">Aceptar receta y comenzar</string>
+    <string name="scanner_prescription_accepted_toast">Receta aceptada: %1$d medicamentos activos con recordatorios.</string>
+    <string name="field_package_doses">Dosis en tu caja</string>
+    <string name="label_stock_balance">Caja y sobrantes</string>
+    <string name="home_today_schedule_title">Horario de hoy</string>
+    <string name="action_reminder_on">Recordatorio ✓</string>
+    <string name="action_reminder_off">Recordatorio</string>
+    <string name="toast_reminder_enabled">Recordatorio automático programado para la próxima toma.</string>
+    <string name="toast_reminder_disabled">Recordatorio pausado para este medicamento.</string>
+    <string name="toast_notification_denied">Permiso de notificaciones denegado. Actívalo en Ajustes para recibir recordatorios.</string>
 </resources>

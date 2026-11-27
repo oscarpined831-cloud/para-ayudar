@@ -1,9 +1,14 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -44,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -145,10 +151,38 @@ fun MediGuiaApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     var alarmDialogMedication by remember { mutableStateOf<MedicationEntity?>(null) }
+    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     fun showToast(message: String) {
         coroutineScope.launch {
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        pendingNotificationAction?.invoke()
+        pendingNotificationAction = null
+        if (!granted) {
+            showToast(context.getString(R.string.toast_notification_denied))
+        }
+    }
+
+    fun ensureNotificationsThen(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                action()
+            } else {
+                pendingNotificationAction = action
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            action()
         }
     }
 
@@ -255,6 +289,17 @@ fun MediGuiaApp(
                                 viewModel.refillMedication(med)
                                 showToast("Dosis recargadas para ${med.name}")
                             },
+                            onToggleReminder = { med, enable ->
+                                if (enable) {
+                                    ensureNotificationsThen {
+                                        viewModel.toggleMedicationReminder(med, true)
+                                        showToast(context.getString(R.string.toast_reminder_enabled))
+                                    }
+                                } else {
+                                    viewModel.toggleMedicationReminder(med, false)
+                                    showToast(context.getString(R.string.toast_reminder_disabled))
+                                }
+                            },
                             onConfigureAlarm = { med ->
                                 val times = MedicationScheduler.calculateDailyTimes(
                                     med.firstDoseHour,
@@ -299,10 +344,14 @@ fun MediGuiaApp(
                                     med.intervalHours,
                                     med.lastTakenEpochMillis
                                 )
+                                val balance = MedicationScheduler.formatStockBalance(
+                                    med.totalDoses,
+                                    med.packageDoses
+                                )
                                 val spoken = "${med.name}. Tomar ${med.doseAmount}, " +
                                     "${MedicationScheduler.formatFrequency(med.intervalHours)}, " +
-                                    "en los horarios $times. Te quedan ${med.remainingDoses} dosis " +
-                                    "y terminas aproximadamente el ${MedicationScheduler.formatEndDate(endMillis)}."
+                                    "en los horarios $times. Te faltan ${med.remainingDoses} dosis, " +
+                                    "$balance, y terminas aproximadamente el ${MedicationScheduler.formatEndDate(endMillis)}."
                                 viewModel.speakText(spoken)
                             },
                             onEdit = { med -> viewModel.openEditMedicationEditor(med) },
@@ -317,9 +366,26 @@ fun MediGuiaApp(
                         ScannerScreen(
                             state = scannerState,
                             isSpeaking = isSpeaking,
+                            onModeChanged = viewModel::setScannerMode,
                             onPhotoSelected = viewModel::onPhotoSelected,
                             onHintChanged = viewModel::onScannerHintChanged,
-                            onAnalyzeClick = viewModel::analyzeSelectedPhoto,
+                            onAnalyzeClick = viewModel::analyzeCurrentScan,
+                            onTogglePrescriptionItem = viewModel::togglePrescriptionItem,
+                            onUpdatePrescriptionStartTime = viewModel::updatePrescriptionStartTime,
+                            onUpdatePrescriptionPackageDoses = viewModel::updatePrescriptionPackageDoses,
+                            onAcceptPrescription = {
+                                ensureNotificationsThen {
+                                    viewModel.acceptPrescriptionPlan { saved ->
+                                        showToast(
+                                            context.getString(
+                                                R.string.scanner_prescription_accepted_toast,
+                                                saved.size
+                                            )
+                                        )
+                                        navigateToTab(ROUTE_MEDICATIONS)
+                                    }
+                                }
+                            },
                             onSpeakSummary = viewModel::speakText,
                             onStopSpeaking = viewModel::stopSpeaking,
                             onAddToKit = { analysis ->
@@ -379,8 +445,10 @@ fun MediGuiaApp(
             initialDraft = draft,
             onDismiss = viewModel::dismissMedicationEditor,
             onSave = { updated ->
-                viewModel.saveMedication(updated)
-                showToast("Medicamento guardado en tu botiquín")
+                ensureNotificationsThen {
+                    viewModel.saveMedication(updated)
+                    showToast("Medicamento guardado con horario y recordatorio activo")
+                }
             }
         )
     }

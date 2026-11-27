@@ -6,6 +6,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 
 @Entity(tableName = "medications")
@@ -16,15 +17,38 @@ data class MedicationEntity(
     val intervalHours: Int,          // Cada cuánto (e.g. 8 = cada 8 horas)
     val firstDoseHour: Int,          // Hora inicial (0..23)
     val firstDoseMinute: Int,        // Minuto inicial (0..59)
-    val totalDoses: Int,             // Total de dosis del tratamiento
-    val remainingDoses: Int,         // Cuántas dosis quedan
+    val totalDoses: Int,             // Total de dosis recetadas del tratamiento
+    val remainingDoses: Int,         // Cuántas dosis faltan por tomar
+    val packageDoses: Int = 0,       // Cuántas dosis trae la caja/frasco (0 = igual al total)
+    val remindersEnabled: Boolean = true,
     val startEpochMillis: Long = System.currentTimeMillis(),
     val notes: String = "",
     val lastTakenEpochMillis: Long? = null,
     val alarmConfigured: Boolean = false,
     val calendarSynced: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
-)
+) {
+    /** Dosis compradas efectivas (si no se indicó caja, asume la cantidad recetada). */
+    val effectivePackageDoses: Int
+        get() = if (packageDoses > 0) packageDoses else totalDoses
+
+    /** Dosis que ya se tomaron hasta el momento. */
+    val takenDoses: Int
+        get() = (totalDoses - remainingDoses).coerceAtLeast(0)
+
+    /**
+     * Diferencia entre la caja y lo recetado:
+     * > 0 => sobran dosis al terminar el tratamiento
+     * < 0 => faltan dosis por comprar para completar el tratamiento
+     * 0   => caja exacta
+     */
+    val surplusOrShortage: Int
+        get() = effectivePackageDoses - totalDoses
+
+    /** Cuántas unidades físicas quedan actualmente en la caja. */
+    val physicalBoxRemaining: Int
+        get() = (effectivePackageDoses - takenDoses).coerceAtLeast(0)
+}
 
 data class DoseTime(
     val hour: Int,
@@ -42,6 +66,14 @@ data class DoseTime(
         return String.format(Locale.getDefault(), "%d:%02d %s", displayHour, minute, period)
     }
 }
+
+data class TodayScheduleSlot(
+    val medicationId: Long,
+    val medicationName: String,
+    val doseAmount: String,
+    val time: DoseTime,
+    val isPast: Boolean
+)
 
 object MedicationScheduler {
 
@@ -97,6 +129,16 @@ object MedicationScheduler {
         else -> "Cada $intervalHours horas"
     }
 
+    fun formatStockBalance(totalDoses: Int, packageDoses: Int): String {
+        val effectiveBox = if (packageDoses > 0) packageDoses else totalDoses
+        val diff = effectiveBox - totalDoses
+        return when {
+            diff > 0 -> "Te sobran $diff ${if (diff == 1) "dosis" else "dosis"} de la caja"
+            diff < 0 -> "Te faltan ${abs(diff)} por surtir"
+            else -> "Caja exacta ($effectiveBox dosis)"
+        }
+    }
+
     /**
      * Encuentra el siguiente horario del día a partir de la hora actual del dispositivo.
      */
@@ -104,6 +146,58 @@ object MedicationScheduler {
         if (times.isEmpty()) return null
         val nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         return times.firstOrNull { it.hour * 60 + it.minute >= nowMinutes } ?: times.first()
+    }
+
+    /**
+     * Devuelve el timestamp exacto (epoch ms) de la próxima dosis futura para programar recordatorios.
+     */
+    fun calculateNextTriggerMillis(
+        medication: MedicationEntity,
+        now: Calendar = Calendar.getInstance()
+    ): Long {
+        val times = calculateDailyTimes(
+            firstHour = medication.firstDoseHour,
+            firstMinute = medication.firstDoseMinute,
+            intervalHours = medication.intervalHours
+        )
+        val nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val upcomingToday = times.firstOrNull { it.hour * 60 + it.minute > nowMinutes }
+        val targetTime = upcomingToday ?: times.first()
+
+        val targetCal = (now.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, targetTime.hour)
+            set(Calendar.MINUTE, targetTime.minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (upcomingToday == null) {
+                add(Calendar.DAY_OF_YEAR, if (medication.intervalHours >= 48) (medication.intervalHours / 24) else 1)
+            }
+        }
+        return targetCal.timeInMillis
+    }
+
+    /**
+     * Construye la agenda cronológica del día actual combinando todos los medicamentos activos.
+     */
+    fun buildTodaySchedule(
+        medications: List<MedicationEntity>,
+        now: Calendar = Calendar.getInstance()
+    ): List<TodayScheduleSlot> {
+        val nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        return medications
+            .filter { it.remainingDoses > 0 }
+            .flatMap { med ->
+                calculateDailyTimes(med.firstDoseHour, med.firstDoseMinute, med.intervalHours).map { slotTime ->
+                    TodayScheduleSlot(
+                        medicationId = med.id,
+                        medicationName = med.name,
+                        doseAmount = med.doseAmount,
+                        time = slotTime,
+                        isPast = (slotTime.hour * 60 + slotTime.minute) < nowMinutes
+                    )
+                }
+            }
+            .sortedWith(compareBy<TodayScheduleSlot> { it.time.hour * 60 + it.time.minute }.thenBy { it.medicationName })
     }
 
     fun estimateDurationDays(totalDoses: Int, intervalHours: Int): Int {

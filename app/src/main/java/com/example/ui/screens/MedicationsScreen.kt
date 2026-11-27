@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,7 +34,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -41,6 +46,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.MedicationEntity
 import com.example.data.local.MedicationScheduler
+import com.example.data.local.TodayScheduleSlot
 
 @Composable
 fun MedicationsScreen(
@@ -76,6 +83,7 @@ fun MedicationsScreen(
     onOpenScannerClick: () -> Unit,
     onTakeDose: (MedicationEntity) -> Unit,
     onRefill: (MedicationEntity) -> Unit,
+    onToggleReminder: (MedicationEntity, Boolean) -> Unit,
     onConfigureAlarm: (MedicationEntity) -> Unit,
     onAddToCalendar: (MedicationEntity) -> Unit,
     onReadAloud: (MedicationEntity) -> Unit,
@@ -85,19 +93,10 @@ fun MedicationsScreen(
 ) {
     val activeCount = remember(medications) { medications.count { it.remainingDoses > 0 } }
     val totalRemaining = remember(medications) { medications.sumOf { it.remainingDoses } }
-    val nextDoseLabel = remember(medications) {
-        val nextTime = medications
-            .filter { it.remainingDoses > 0 }
-            .mapNotNull { med ->
-                val times = MedicationScheduler.calculateDailyTimes(
-                    med.firstDoseHour,
-                    med.firstDoseMinute,
-                    med.intervalHours
-                )
-                MedicationScheduler.findNextDoseTime(times)
-            }
-            .minByOrNull { it.hour * 60 + it.minute }
-        nextTime?.format24h() ?: "—"
+    val todaySlots = remember(medications) { MedicationScheduler.buildTodaySchedule(medications) }
+    val nextDoseLabel = remember(todaySlots) {
+        val nextUpcoming = todaySlots.firstOrNull { !it.isPast } ?: todaySlots.firstOrNull()
+        nextUpcoming?.time?.format24h() ?: "—"
     }
 
     Box(
@@ -120,6 +119,12 @@ fun MedicationsScreen(
                 )
             }
 
+            if (todaySlots.isNotEmpty()) {
+                item(key = "today_timeline") {
+                    TodayScheduleStrip(slots = todaySlots)
+                }
+            }
+
             if (medications.isEmpty()) {
                 item(key = "empty_state") {
                     EmptyMedicationsCard(
@@ -133,12 +138,92 @@ fun MedicationsScreen(
                         medication = medication,
                         onTakeDose = { onTakeDose(medication) },
                         onRefill = { onRefill(medication) },
+                        onToggleReminder = { enabled -> onToggleReminder(medication, enabled) },
                         onConfigureAlarm = { onConfigureAlarm(medication) },
                         onAddToCalendar = { onAddToCalendar(medication) },
                         onReadAloud = { onReadAloud(medication) },
                         onEdit = { onEdit(medication) },
                         onDelete = { onDelete(medication) }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayScheduleStrip(
+    slots: List<TodayScheduleSlot>
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("today_schedule_strip")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = stringResource(R.string.home_today_schedule_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            slots.forEach { slot ->
+                val isNext = !slot.isPast
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isNext) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isNext) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 112.dp, max = 160.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = slot.time.format24h(),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = slot.medicationName,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = slot.doseAmount,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -310,6 +395,18 @@ private fun EmptyMedicationsCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
+                    onClick = onOpenScannerClick,
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .height(48.dp)
+                        .testTag("empty_scan_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Leer receta")
+                }
+                OutlinedButton(
                     onClick = onAddClick,
                     modifier = Modifier
                         .weight(1f)
@@ -320,18 +417,6 @@ private fun EmptyMedicationsCard(
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.action_add_medication))
-                }
-                OutlinedButton(
-                    onClick = onOpenScannerClick,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("empty_scan_button"),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_scan_photo))
                 }
             }
         }
@@ -344,6 +429,7 @@ private fun MedicationBreakdownCard(
     medication: MedicationEntity,
     onTakeDose: () -> Unit,
     onRefill: () -> Unit,
+    onToggleReminder: (Boolean) -> Unit,
     onConfigureAlarm: () -> Unit,
     onAddToCalendar: () -> Unit,
     onReadAloud: () -> Unit,
@@ -375,6 +461,10 @@ private fun MedicationBreakdownCard(
             MedicationScheduler.formatEndDate(endMillis)
         }
     }
+    val stockBalanceLabel = remember(medication.totalDoses, medication.packageDoses) {
+        MedicationScheduler.formatStockBalance(medication.totalDoses, medication.packageDoses)
+    }
+    val hasShortage = medication.surplusOrShortage < 0
 
     val targetProgress = if (medication.totalDoses > 0) {
         medication.remainingDoses.toFloat() / medication.totalDoses.toFloat()
@@ -392,7 +482,7 @@ private fun MedicationBreakdownCard(
         border = BorderStroke(
             width = 1.dp,
             color = when {
-                isLowStock -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                isLowStock || hasShortage -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
         ),
@@ -482,7 +572,7 @@ private fun MedicationBreakdownCard(
                 }
             }
 
-            // Structured 4-field breakdown grid (Cuánto, Cada cuánto, Termina, Quedan)
+            // Structured 4-field breakdown grid (Cuánto, Cada cuánto, Termina, Te faltan)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -509,11 +599,55 @@ private fun MedicationBreakdownCard(
                     modifier = Modifier.weight(1f)
                 )
                 SpecTile(
-                    label = stringResource(R.string.label_remaining_doses),
-                    value = "${medication.remainingDoses} de ${medication.totalDoses}",
+                    label = "Te faltan",
+                    value = "${medication.remainingDoses} de ${medication.totalDoses} dosis",
                     highlight = isLowStock,
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            // Box Surplus / Shortage Strip ("cuántas te sobran / te faltan por surtir")
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (hasShortage) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Inventory2,
+                            contentDescription = null,
+                            tint = if (hasShortage) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stockBalanceLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (hasShortage) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
+                        )
+                    }
+                    Text(
+                        text = "En caja: ${medication.physicalBoxRemaining}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             // Remaining doses progress bar
@@ -528,8 +662,12 @@ private fun MedicationBreakdownCard(
                 strokeCap = StrokeCap.Round
             )
 
-            // Daily schedule times ("A qué horas")
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Daily schedule times ("A qué horas") + Reminder toggle chip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -546,22 +684,46 @@ private fun MedicationBreakdownCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    dailyTimes.forEach { doseTime ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                        ) {
-                            Text(
-                                text = doseTime.format24h(),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                            )
-                        }
+                FilterChip(
+                    selected = medication.remindersEnabled && !isCompleted,
+                    onClick = { onToggleReminder(!medication.remindersEnabled) },
+                    label = {
+                        Text(
+                            if (medication.remindersEnabled && !isCompleted) stringResource(R.string.action_reminder_on)
+                            else stringResource(R.string.action_reminder_off),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (medication.remindersEnabled && !isCompleted) {
+                                Icons.Filled.NotificationsActive
+                            } else {
+                                Icons.Filled.NotificationsOff
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("chip_reminder_${medication.id}")
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                dailyTimes.forEach { doseTime ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    ) {
+                        Text(
+                            text = doseTime.format24h(),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                        )
                     }
                 }
             }

@@ -15,6 +15,19 @@ class MedicationRepository(private val dao: MediGuiaDao) {
         }
     }
 
+    suspend fun saveAllMedications(medications: List<MedicationEntity>): List<MedicationEntity> {
+        return medications.map { item ->
+            val newId = dao.insertMedication(item)
+            item.copy(id = newId)
+        }
+    }
+
+    suspend fun setRemindersEnabled(medication: MedicationEntity, enabled: Boolean): MedicationEntity {
+        val updated = medication.copy(remindersEnabled = enabled)
+        dao.updateMedication(updated)
+        return updated
+    }
+
     suspend fun recordDoseTaken(medication: MedicationEntity): MedicationEntity {
         val nextRemaining = (medication.remainingDoses - 1).coerceAtLeast(0)
         val updated = medication.copy(
@@ -25,16 +38,18 @@ class MedicationRepository(private val dao: MediGuiaDao) {
         return updated
     }
 
-    suspend fun refillDoses(medication: MedicationEntity, addedDoses: Int) {
+    suspend fun refillDoses(medication: MedicationEntity, addedDoses: Int): MedicationEntity {
         val safeAdd = addedDoses.coerceAtLeast(1)
         val newRemaining = medication.remainingDoses + safeAdd
         val newTotal = maxOf(medication.totalDoses, newRemaining)
-        dao.updateMedication(
-            medication.copy(
-                remainingDoses = newRemaining,
-                totalDoses = newTotal
-            )
+        val newPackage = if (medication.packageDoses > 0) medication.packageDoses + safeAdd else newTotal
+        val updated = medication.copy(
+            remainingDoses = newRemaining,
+            totalDoses = newTotal,
+            packageDoses = newPackage
         )
+        dao.updateMedication(updated)
+        return updated
     }
 
     suspend fun markAlarmConfigured(medication: MedicationEntity) {

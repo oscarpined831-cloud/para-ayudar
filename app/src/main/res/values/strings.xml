@@ -1,0 +1,94 @@
+<resources>
+    <string name="app_name">MediGuía</string>
+
+    <!-- Navigation -->
+    <string name="nav_medications">Botiquín</string>
+    <string name="nav_scanner">Escáner</string>
+    <string name="nav_chat">Gemini</string>
+    <string name="nav_voice">Voz</string>
+
+    <!-- Firebase Notice -->
+    <string name="firebase_notice_title">Modo muestra — Requiere Firebase</string>
+    <string name="firebase_notice_body">Las funciones de Gemini (chat, búsqueda Google, foto, voz en vivo y texto a voz) requieren Firebase AI Logic. Actualmente muestran respuestas de ejemplo.</string>
+
+    <!-- Home / Medications -->
+    <string name="home_greeting">Tu plan de medicamentos</string>
+    <string name="home_subtitle">Horarios claros, alarmas y calendario en un solo lugar</string>
+    <string name="home_stat_active">Activos</string>
+    <string name="home_stat_remaining">Dosis totales</string>
+    <string name="home_stat_next">Próxima toma</string>
+    <string name="home_empty_title">Aún no tienes medicamentos anotados</string>
+    <string name="home_empty_desc">Agrega tu primer medicamento o escanea una foto para calcular horarios, fecha de término, alarmas y eventos en tu calendario.</string>
+    <string name="action_add_medication">Agregar</string>
+    <string name="action_scan_photo">Escanear foto</string>
+    <string name="action_take_dose">Tomar dosis</string>
+    <string name="action_refill_doses">Recargar</string>
+    <string name="action_set_alarm">Alarma</string>
+    <string name="action_add_calendar">Calendario</string>
+    <string name="action_edit">Editar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_save">Guardar medicamento</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_listen_tts">Escuchar</string>
+    <string name="action_stop_tts">Detener audio</string>
+
+    <!-- Breakdown Labels -->
+    <string name="label_frequency">Cada cuánto</string>
+    <string name="label_dosage">Cuánto tomar</string>
+    <string name="label_schedule_times">A qué horas</string>
+    <string name="label_end_date">Cuándo termina</string>
+    <string name="label_remaining_doses">Dosis restantes</string>
+    <string name="label_notes">Notas</string>
+
+    <!-- Form -->
+    <string name="form_title_new">Nuevo medicamento</string>
+    <string name="form_title_edit">Editar medicamento</string>
+    <string name="field_med_name">Nombre del medicamento</string>
+    <string name="field_med_name_placeholder">Ej. Amoxicilina 500 mg</string>
+    <string name="field_dose_amount">Cuánto tomar por dosis</string>
+    <string name="field_dose_amount_placeholder">Ej. 1 cápsula / 10 ml</string>
+    <string name="field_interval_hours">Cada cuántas horas</string>
+    <string name="field_first_time">Hora de la primera toma</string>
+    <string name="field_total_doses">Cantidad total de dosis</string>
+    <string name="field_remaining_doses">Dosis restantes actuales</string>
+    <string name="field_notes_placeholder">Ej. Tomar después de comer</string>
+    <string name="form_preview_title">Resumen calculado automáticamente</string>
+
+    <!-- Scanner -->
+    <string name="scanner_title">Escáner de medicamentos</string>
+    <string name="scanner_subtitle">Envía una foto del empaque o receta para un resumen breve y concreto de qué hace.</string>
+    <string name="scanner_take_photo">Tomar foto</string>
+    <string name="scanner_pick_photo">Galería</string>
+    <string name="scanner_analyze">Analizar foto</string>
+    <string name="scanner_hint_label">Nombre visible o nota opcional</string>
+    <string name="scanner_hint_placeholder">Ej. Ibuprofeno 400 mg, Omeprazol…</string>
+    <string name="scanner_what_it_does">¿Qué hace? (Resumen breve)</string>
+    <string name="scanner_precautions">Puntos clave</string>
+    <string name="scanner_add_to_kit">Agregar a mi botiquín</string>
+    <string name="scanner_camera_denied">Permiso de cámara denegado. Puedes seleccionar una foto desde tu galería.</string>
+
+    <!-- Chat -->
+    <string name="chat_title">Chat con Gemini 4.0</string>
+    <string name="chat_input_placeholder">Pregunta sobre tus horarios o medicamentos…</string>
+    <string name="chat_send">Enviar mensaje</string>
+    <string name="chat_clear">Limpiar conversación</string>
+    <string name="chat_google_search">Búsqueda Google</string>
+    <string name="chat_empty_title">Conversa con tu asistente</string>
+    <string name="chat_empty_desc">Pregunta sobre horarios de tomas, recordatorios o información breve de medicamentos. Puedes activar Búsqueda de Google y escuchar cada respuesta.</string>
+
+    <!-- Voice Live -->
+    <string name="voice_title">Conversación por voz</string>
+    <string name="voice_subtitle">Interfaz preparada para Gemini Live (gemini-3.8-live) y voz Aoede</string>
+    <string name="voice_start_listening">Hablar ahora</string>
+    <string name="voice_stop_listening">Detener micrófono</string>
+    <string name="voice_mic_denied">Permiso de micrófono necesario para hablar en vivo.</string>
+    <string name="voice_ready_prompt">Toca el micrófono y dime tu pregunta o medicamento</string>
+
+    <!-- System Intents Feedback -->
+    <string name="toast_alarm_opened">Abriendo reloj para configurar tu alarma…</string>
+    <string name="toast_alarm_unavailable">No se encontró una app de reloj compatible.</string>
+    <string name="toast_calendar_opened">Abriendo calendario con tu recordatorio…</string>
+    <string name="toast_calendar_unavailable">No se encontró una app de calendario compatible.</string>
+    <string name="toast_dose_logged">Dosis registrada. ¡Bien hecho!</string>
+    <string name="toast_treatment_complete">Has completado todas las dosis de este medicamento.</string>
+</resources>

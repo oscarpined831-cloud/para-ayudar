@@ -1,0 +1,6 @@
+{
+  "name": "MediGuía",
+  "description": "Asistente inteligente de medicamentos con Gemini, calendario, alarmas, escaneo de fotos, voz en vivo y texto a voz.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
